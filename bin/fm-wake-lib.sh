@@ -1726,6 +1726,13 @@ fm_lock_parent_gone() {  # <lockdir>
   [ ! -d "$parent" ]
 }
 
+# True, after naming the path, when mode $1 is --refuse-unreapable and the last
+# reclaim reported a stale real directory it could not remove.
+_fm_lock_refuse_unreapable() {  # <mode>
+  [ "$1" = --refuse-unreapable ] && [ -n "${FM_LOCK_RECLAIM_FAILED_PATH:-}" ] || return 1
+  echo "error: cannot reclaim lock directory $FM_LOCK_RECLAIM_FAILED_PATH; inspect its contents and permissions" >&2
+}
+
 # Wait for a lock without a contention deadline. The 0.1s retry serves short
 # critical sections, where a wider interval would delay every handoff between
 # the watcher and its writers. It returns 1 within 0.2s of its parent's removal
@@ -1733,10 +1740,6 @@ fm_lock_parent_gone() {  # <lockdir>
 # Callers that handle failure may opt into --refuse-unreapable to refuse a
 # stale real directory that cannot be removed, naming its exact path. The
 # ordinary wait and live contention retain their behavior without a deadline.
-_fm_lock_refuse_unreapable() {  # <mode>
-  [ "$1" = --refuse-unreapable ] && [ -n "${FM_LOCK_RECLAIM_FAILED_PATH:-}" ] || return 1
-  echo "error: cannot reclaim lock directory $FM_LOCK_RECLAIM_FAILED_PATH; inspect its contents and permissions" >&2
-}
 fm_lock_acquire_wait() {
   local lockdir=$1 refuse_unreapable=${2:-}
   while ! fm_lock_try_acquire "$lockdir"; do
