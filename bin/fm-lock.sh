@@ -18,8 +18,9 @@
 #   codex-owner-v1 <pid> <boot/pid-namespace> <starttime> <process|transient>
 # Codex refreshes its anchor on every entry; a sandbox init lives for one tool
 # call, not the session. The stable thread generation binds deferred work.
-# A Codex record, or a caller whose harness is its PID namespace's init, is
-# judged only through namespace-qualified inspection: a foreign transient or
+# A Codex record, or any record read by a native Codex caller or by a caller
+# whose harness is its PID namespace's init, is judged only through
+# namespace-qualified inspection: a foreign transient or
 # unreadable owner stays unknown and cannot be reclaimed on age, PID
 # coincidence, or absence from another process namespace. Numeric equality
 # with this session's anchor never confirms ownership by itself. Every other
@@ -298,9 +299,9 @@ refuse_uncertain_owner() {
 
 # Decide whether the recorded owner blocks this acquisition. A confirmed own
 # lock exits, or returns to publish a Codex record or to re-anchor. A held
-# owner refuses. A Codex record, or a caller whose harness is its PID
-# namespace's init, refuses any owner it cannot verify. Every other unverified
-# record keeps the shared fm_session_lock_pid_blocks_reclaim rule.
+# owner refuses. A record fm_session_lock_namespace_qualified names refuses any
+# owner it cannot verify. Every other unverified record keeps the shared
+# fm_session_lock_pid_blocks_reclaim rule.
 check_previous_owner() {
   [ -z "$REANCHOR" ] || return 0
   if fm_session_lock_owned_by_self "$STATE"; then

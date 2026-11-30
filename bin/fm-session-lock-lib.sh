@@ -11,8 +11,10 @@
 # Numeric PID equality alone never owns a Codex record. Record publication is
 # owned by bin/fm-lock.sh; this library owns validation and conservative reads.
 # A second decision is owned here too: fm_session_lock_pid_blocks_reclaim
-# answers whether a recorded owner may be reclaimed, so recovery callers
-# delegate that question instead of re-deriving liveness from the fields.
+# answers whether a recorded owner may be reclaimed, and
+# fm_session_lock_owner_blocks_reclaim composes it with namespace-qualified
+# inspection, so recovery callers delegate that question instead of
+# re-deriving liveness from the fields.
 # This file is sourced by scripts and has no side effects on source.
 
 # Cursor process identity is NOT expressible as a command-name pattern and is
@@ -980,9 +982,11 @@ fm_session_lock_sandboxed_caller() {
 }
 
 # True when state dir $1's owner is judged only through namespace-qualified
-# inspection: a Codex record, or a sandboxed caller reading any record.
-fm_session_lock_namespace_qualified() {  # <state>
-  fm_session_lock_codex_record_present "$1" || fm_session_lock_sandboxed_caller
+# inspection: a Codex record, or a native Codex or sandboxed caller reading any
+# record. $2 is an ancestry list an earlier walk already produced.
+fm_session_lock_namespace_qualified() {  # <state> [<ancestry-pids>]
+  fm_session_lock_codex_record_present "$1" || fm_session_lock_sandboxed_caller \
+    || fm_session_lock_codex_ancestor_pid "${2:-}" >/dev/null
 }
 
 # Output globals are read only after this parser succeeds. Metadata is bound
@@ -1085,9 +1089,9 @@ fm_session_lock_owned_by_self() {
 # True when state dir $1 records a lock owner outside this process's contiguous
 # harness ancestry that this session must not reclaim and did not record under
 # its own trusted Claude session id - a live verified harness, or a live owner
-# whose identity cannot be read. A Codex record, or a native Codex caller, is
-# instead foreign only when namespace-qualified inspection proves a held lock
-# that fm_session_lock_owned_by_self does not accept. Sets
+# whose identity cannot be read. A record fm_session_lock_namespace_qualified
+# names is instead foreign only when that inspection proves a held lock that
+# fm_session_lock_owned_by_self does not accept. Sets
 # FM_SESSION_LOCK_FOREIGN_OWNER_PID for a diagnostic caller.
 # Malformed, missing, dead, and ancestry-uncertain locks are not foreign-owner
 # evidence.
@@ -1100,8 +1104,7 @@ fm_session_lock_foreign_owner_live() {
   lock_pid=$(cat "$state/.lock" 2>/dev/null || true)
   fm_session_pid_valid "$lock_pid" || return 1
   pids=$(fm_harness_ancestry_pids) || return 1
-  if fm_session_lock_codex_record_present "$state" \
-    || fm_session_lock_codex_ancestor_pid "$pids" >/dev/null; then
+  if fm_session_lock_namespace_qualified "$state" "$pids"; then
     fm_session_lock_owned_by_self "$state" && return 1
     fm_session_lock_inspect "$state"
     [ "$FM_LOCK_INSPECT_STATE" = held ] || return 1
