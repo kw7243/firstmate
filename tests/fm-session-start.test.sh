@@ -778,6 +778,12 @@ write_omp_loaded_markers() {
 
 # --- context digest: absent vs empty vs present -----------------------------
 
+# The deferred network-check line reports its own elapsed seconds, which can
+# cross a second boundary between otherwise identical runs.
+digest_without_elapsed() {
+  sed -E 's/^(completed off the startup path in )[0-9]+s:/\1Ns:/'
+}
+
 test_pr_follow_guidance_is_opt_in() {
   local rec root home fakebin holder_pid disabled enabled restored guidance
   rec=$(new_world pr-follow-guidance)
@@ -802,8 +808,11 @@ EOF
   assert_not_contains "$disabled" "$guidance" "an unconfigured home gained follow instructions"
   assert_contains "$enabled" "$guidance" "an opted-in home cannot discover follow instructions"
   [ "$(printf '%s\n' "$enabled" | grep -Fxc "$guidance")" = 1 ] || fail 'follow guidance was repeated'
-  [ "$(printf '%s\n' "$enabled" | grep -Fxv "$guidance")" = "$disabled" ] || fail 'opting in changed unrelated digest bytes'
-  [ "$restored" = "$disabled" ] || fail 'removing the opt-in did not restore the original digest bytes'
+  disabled=$(printf '%s\n' "$disabled" | digest_without_elapsed)
+  [ "$(printf '%s\n' "$enabled" | grep -Fxv "$guidance" | digest_without_elapsed)" = "$disabled" ] \
+    || fail 'opting in changed unrelated digest bytes'
+  [ "$(printf '%s\n' "$restored" | digest_without_elapsed)" = "$disabled" ] \
+    || fail 'removing the opt-in did not restore the original digest bytes'
   pass 'follow instructions add exactly one digest line only while the home opts in'
 }
 
