@@ -16,10 +16,12 @@
 #
 # Each case runs its hooks from one driver script under one fake codex, the
 # way every hook of a real session shares one Codex process, and that process
-# holds the fixture home's session lock. The arm, session start, and turn-end
-# guard are per-suite fixtures in a fixture checkout, so no real watcher arm,
-# digest, model, or fleet state is touched; the watcher and host cases run the
-# real scripts against a private home.
+# holds the fixture home's session lock. The real bin/fm-lock.sh takes it under
+# a fixed CODEX_THREAD_ID, so the lock carries the Codex owner record that a
+# native Codex caller requires; a bare numeric lock is never its own. The arm,
+# session start, and turn-end guard are per-suite fixtures in a fixture
+# checkout, so no real watcher arm, digest, model, or fleet state is touched;
+# the watcher and host cases run the real scripts against a private home.
 # shellcheck disable=SC2016 # single quotes are deliberate: $FM_HOME and $PPID expand inside the fake codex's driver
 set -u
 
@@ -38,6 +40,7 @@ CC_BIN=$(command -v cc 2>/dev/null || command -v gcc 2>/dev/null || true)
 TMP_ROOT=$(fm_test_tmproot fm-codex-stop-park)
 fm_git_identity fmtest fmtest@example.invalid
 SESSION_ID=sess-park-1
+CODEX_THREAD=44444444-4444-4444-8444-444444444444
 PAYLOAD='{"session_id":"sess-park-1","stop_hook_active":false}'
 
 # The fake codex binary and its impl script.
@@ -142,7 +145,8 @@ under_codex() {  # <home> <driver> [VAR=VAL ...]
   local home=$1 driver=$2
   shift 2
   env FM_HOME="$home" PARK="$PARK" PAYLOAD="$PAYLOAD" SESSION_ID="$SESSION_ID" "$@" \
-    "$FAKE_CODEX" -c 'printf "%s\n" "$PPID" > "$FM_HOME/state/.lock"
+    CODEX_THREAD_ID="$CODEX_THREAD" FM_LOCK="$ROOT/bin/fm-lock.sh" \
+    "$FAKE_CODEX" -c 'bash "$FM_LOCK" > /dev/null || exit 97
 '"$driver"
 }
 
@@ -503,9 +507,10 @@ test_host_quiet_boundary_retains_the_watcher() {
   env FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
     FM_SUPERVISION_HOST_PRIMARY=codex FM_SUPERVISION_HOST_PARK_SECONDS=2 FM_CODEX_MODEL_FREE_PARK=1 \
     FM_WARM_COMPACT_TICK=2 CLAUDE_CONFIG_DIR="$home/claude" FM_SUPERVISION_ENGINE_CLAUDE_BIN="$home/engine-stub" \
-    "$FAKE_CODEX" -c 'printf "%s\n" "$PPID" > "$FM_HOME/state/.lock"
+    CODEX_THREAD_ID="$CODEX_THREAD" \
+    "$FAKE_CODEX" -c 'bash "$2" > /dev/null || exit 97
       printf "%s\n" "$$" > "$FM_HOME/host.pid"
-      exec "$1" park' _ "$ROOT/bin/fm-supervision-host.sh" > "$home/host.out" 2> "$home/host.err" &
+      exec "$1" park' _ "$ROOT/bin/fm-supervision-host.sh" "$ROOT/bin/fm-lock.sh" > "$home/host.out" 2> "$home/host.err" &
   i=0
   until [ -s "$home/host.pid" ] && [ -s "$home/state/.watch.lock/pid" ]; do
     i=$((i + 1)); [ "$i" -lt 200 ] || fail "the host never started its watcher: $(cat "$home/host.out" "$home/host.err")"
