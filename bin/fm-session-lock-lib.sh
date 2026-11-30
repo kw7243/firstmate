@@ -894,13 +894,41 @@ EOF
 # so the long-lived host Codex environment is NOT the session identity.
 # This is a harness provenance check, not a boundary against another process
 # with permission to rewrite this user's home or impersonate the executable.
+# Without an ancestry argument the walk's answer is kept for this process
+# (keyed to $$, so a child process or an inherited value never reuses it): the
+# harness that launched a process stays its ancestor while it lives, and a
+# Codex anchor that has since exited fails the identity read that follows. An
+# answer whose process facts could not be read is not kept.
 fm_session_lock_codex_ancestor_pid() {  # [<ancestry-pids>]
-  local pid executable comm pids=${1:-}
+  local pid pids=${1:-} rc memo=${_FM_SESSION_LOCK_CODEX_ANCESTOR:-}
   [ "$(uname)" = Linux ] || return 1
-  if [ -z "$pids" ]; then pids=$(fm_harness_ancestry_pids) || return 1; fi
-  pid=$(_fm_harness_outermost_pid "$pids") || return 1
+  if [ -n "$pids" ]; then
+    _fm_session_lock_codex_boundary "$pids"
+    return
+  fi
+  case "$memo" in
+    "$$:none") return 1 ;;
+    "$$:"?*) printf '%s\n' "${memo#"$$:"}"; return 0 ;;
+  esac
+  pids=$(fm_harness_ancestry_pids) || return 1
+  _fm_session_lock_remember_sandboxed "$pids"
+  rc=0
+  pid=$(_fm_session_lock_codex_boundary "$pids") || rc=$?
+  case "$rc" in
+    0) _FM_SESSION_LOCK_CODEX_ANCESTOR="$$:$pid"; printf '%s\n' "$pid" ;;
+    1) _FM_SESSION_LOCK_CODEX_ANCESTOR="$$:none" ;;
+  esac
+  [ "$rc" -eq 0 ]
+}
+
+# Print the outermost pid of ancestry list $1 when it is a Codex executable.
+# Returns 1 when that harness is proven not to be Codex, and 2 when its
+# process facts cannot be read.
+_fm_session_lock_codex_boundary() {  # <ancestry-pids>
+  local pid executable comm
+  pid=$(_fm_harness_outermost_pid "$1") || return 2
   if ! executable=$(readlink "/proc/$pid/exe" 2>/dev/null); then
-    fm_proc_info "$pid" || return 1
+    fm_proc_info "$pid" || return 2
     comm=$FM_PROC_COMM
     [ "${comm##*/}" = codex ] || return 1
     # A known Codex ancestor with unreadable provenance must enter the
@@ -977,8 +1005,30 @@ fm_session_lock_codex_record_present() {
 
 # True when this caller's harness is its PID namespace's init. Such a caller
 # cannot classify a legacy numeric record, which carries no namespace.
+# A process keeps its PID namespace, and that namespace's init, for life, so
+# one completed walk answers for the rest of this process (keyed to $$ like the
+# Codex ancestor above); owner and lock checks call this repeatedly. A failed
+# walk is not kept, so the next call retries it.
 fm_session_lock_sandboxed_caller() {
-  [ "$(fm_harness_ancestry_pid 2>/dev/null)" = 1 ]
+  local pids
+  case "${_FM_SESSION_LOCK_SANDBOXED:-}" in
+    "$$:yes") return 0 ;;
+    "$$:no") return 1 ;;
+  esac
+  pids=$(fm_harness_ancestry_pids 2>/dev/null) || return 1
+  _fm_session_lock_remember_sandboxed "$pids"
+  [ "${_FM_SESSION_LOCK_SANDBOXED:-}" = "$$:yes" ]
+}
+
+# Record the sandboxed verdict for completed ancestry walk $1.
+_fm_session_lock_remember_sandboxed() {  # <ancestry-pids>
+  local pid
+  pid=$(_fm_harness_outermost_pid "$1") || return 0
+  if [ "$pid" = 1 ]; then
+    _FM_SESSION_LOCK_SANDBOXED="$$:yes"
+  else
+    _FM_SESSION_LOCK_SANDBOXED="$$:no"
+  fi
 }
 
 # True when state dir $1's owner is judged only through namespace-qualified
