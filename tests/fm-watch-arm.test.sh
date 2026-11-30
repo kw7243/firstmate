@@ -1736,6 +1736,8 @@ test_handling_delivered_accepts_already_acked_generation() {
   printf '%s' "$home" > "$state/.watch.lock/fm-home"
   printf '%s' "$WATCH" > "$state/.watch.lock/watcher-path"
   printf '%s' "$identity" > "$state/.watch.lock/pid-identity"
+  FM_STATE_OVERRIDE="$state" bash -c '. "$1"; fm_lock_write_namespace "$2"' _ "$ROOT/bin/fm-wake-lib.sh" "$state/.watch.lock" \
+    || fail "could not record the fixture watcher's namespace"
   FM_STATE_OVERRIDE="$state" bash -c '. "$1"; fm_recovery_marker_publish "$2" downtime' \
     _ "$ROOT/bin/fm-wake-lib.sh" "$state/.watcher-down" \
     || fail "could not publish the fixture downtime episode"
@@ -1791,6 +1793,8 @@ test_handling_delivered_rejects_a_superseded_generation() {
   printf '%s' "$home" > "$state/.watch.lock/fm-home"
   printf '%s' "$WATCH" > "$state/.watch.lock/watcher-path"
   printf '%s' "$identity" > "$state/.watch.lock/pid-identity"
+  FM_STATE_OVERRIDE="$state" bash -c '. "$1"; fm_lock_write_namespace "$2"' _ "$ROOT/bin/fm-wake-lib.sh" "$state/.watch.lock" \
+    || fail "could not record the fixture watcher's namespace"
   FM_STATE_OVERRIDE="$state" bash -c '. "$1"; fm_recovery_marker_publish "$2" downtime && fm_recovery_marker_arm_check "$2"' \
     _ "$ROOT/bin/fm-wake-lib.sh" "$state/.watcher-down" \
     || fail "could not announce the fixture downtime episode"
