@@ -574,6 +574,17 @@ fm_lock_same_namespace() {  # <lockdir>
   fi
 }
 
+# True when lock $1's namespace does not bar a stale check: its own record
+# matches, or it is a real directory with no visible top-level pid (none, or
+# entries this process cannot search). fm_lock_reap_dead_directory then judges
+# its nested owners or names the directory it cannot enter.
+fm_lock_namespace_judgeable() {  # <lockdir>
+  if [ -d "$1" ] && [ ! -L "$1" ] && [ ! -e "$1/pid" ]; then
+    return 0
+  fi
+  fm_lock_same_namespace "$1"
+}
+
 fm_lock_write_namespace() {  # <ownerdir>
   local namespace
   [ "$_FM_UNAME" = Linux ] || return 0
@@ -882,12 +893,14 @@ fm_lock_mid_acquire_is_fresh() {
 }
 
 # A real directory can contain owner records left inside it instead of being
-# the symlink to one owner record. Age never overrides a live nested holder.
+# the symlink to one owner record. Age never overrides a live nested holder,
+# and a nested pid without this namespace's record stays unknown.
 fm_lock_nested_owners_stale() {
   local lockdir=$1 base=${2:-${1##*/}} owner pid
   for owner in "$lockdir/$base.owner."*; do
     [ -d "$owner" ] && [ ! -L "$owner" ] || continue
     pid=$(cat "$owner/pid" 2>/dev/null || true)
+    [ -z "$pid" ] || fm_lock_same_namespace "$owner" || return 1
     fm_lock_holder_alive "$owner" "$pid" && return 1
     fm_lock_mid_acquire_is_fresh "$owner" "$pid" && return 1
   done
@@ -896,7 +909,8 @@ fm_lock_nested_owners_stale() {
 
 # Pin cleanup to the real directory through cwd. Competing reapers may remove
 # its name and publish a successor symlink, but cleanup cannot follow that
-# successor and rmdir cannot unlink it. Unknown contents remain untouched.
+# successor and rmdir cannot unlink it. Unknown contents remain untouched, and
+# a top-level or nested pid is judged only under a matching namespace record.
 fm_lock_reap_dead_directory() {
   local lockdir=$1 lock_abs base rc directory_pid nested_owner
   lock_abs=$(fm_lock_abs_path "$lockdir") || return 1
@@ -917,6 +931,7 @@ fm_lock_reap_dead_directory() {
     fi
     [ ! -L "$lock_abs" ] && [ . -ef "$lock_abs" ] || exit 1
     directory_pid=$(cat ./pid 2>/dev/null || true)
+    [ -z "$directory_pid" ] || fm_lock_same_namespace . || exit 1
     fm_lock_holder_alive "$lock_abs" "$directory_pid" && exit 1
     fm_lock_mid_acquire_is_fresh . "$directory_pid" && exit 1
     fm_lock_nested_owners_stale . "$base" || exit 1
@@ -946,7 +961,7 @@ fm_lock_recheck_stale_owner() {
   elif [ -e "$lockdir" ] || [ -L "$lockdir" ]; then
     [ -d "$lockdir" ] && [ ! -L "$lockdir" ] || return 1
   fi
-  fm_lock_same_namespace "$lockdir" || return 1
+  fm_lock_namespace_judgeable "$lockdir" || return 1
   actual_pid=$(cat "$lockdir/pid" 2>/dev/null || true)
   [ "$actual_pid" = "$expected_pid" ] || return 1
   if [ -n "$expected_identity" ]; then
@@ -1610,7 +1625,7 @@ fm_lock_try_acquire() {
 
   fm_current_pid current || return 1
   pid=$(cat "$lockdir/pid" 2>/dev/null || true)
-  if ! fm_lock_same_namespace "$lockdir"; then
+  if ! fm_lock_namespace_judgeable "$lockdir"; then
     FM_LOCK_HELD_PID=$pid
     return 1
   fi
@@ -1648,7 +1663,7 @@ fm_lock_try_acquire() {
   steal_owner=${FM_LOCK_OWNER_DIR:-}
 
   cur=$(cat "$lockdir/pid" 2>/dev/null || true)
-  if ! fm_lock_same_namespace "$lockdir" || fm_lock_holder_alive "$lockdir" "$cur"; then
+  if ! fm_lock_namespace_judgeable "$lockdir" || fm_lock_holder_alive "$lockdir" "$cur"; then
     fm_lock_release "$steal"
     FM_LOCK_HELD_PID=$cur
     FM_LOCK_OWNER_DIR=

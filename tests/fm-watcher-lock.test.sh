@@ -45,6 +45,12 @@ seed_lock_namespace() {
   FM_STATE_OVERRIDE="$TMP_ROOT" bash -c '. "$1"; fm_lock_write_namespace "$2"' _ "$LIB" "$1"
 }
 
+# The pid-namespace record a current Linux owner publishes, or nothing where
+# owners publish none; Python fixtures seed it beside each residue pid.
+lock_namespace_record() {
+  FM_STATE_OVERRIDE="$TMP_ROOT" bash -c '. "$1"; [ "$_FM_UNAME" != Linux ] || fm_process_namespace' _ "$LIB"
+}
+
 drain_and_ack() {  # <state>
   local state=$1 err sequence generation
   err="$state/.test-drain.err"
@@ -204,6 +210,7 @@ test_stale_watch_reclaim_rejects_unwritable_downtime_marker() {
   dead_pid=$(dead_pid)
   mkdir "$state/.watch.lock" "$state/.watcher-down"
   printf '%s\n' "$dead_pid" > "$state/.watch.lock/pid"
+  seed_lock_namespace "$state/.watch.lock"
   PATH="$fakebin:$PATH" FM_STATE_OVERRIDE="$state" FM_WATCHER_STARTUP_LOCK_BOUND=1 \
     "$WATCH" > "$out" 2>&1 &
   pid=$!
@@ -714,6 +721,7 @@ test_lock_tombstone_tracks_reaper_start_time() (
   owner="$lockdir.owner.fixture"
   mkdir "$owner"
   printf '%s\n' "$(dead_pid)" > "$owner/pid"
+  seed_lock_namespace "$owner"
   ln -s "$owner" "$lockdir"
   FM_STATE_OVERRIDE="$state" bash -c '
     . "$1"
@@ -792,6 +800,7 @@ test_lock_steal_reap_cannot_remove_successor() {
   # The killed fixture owner may have its PID reused during a loaded serial
   # shard. Pin a verified-dead PID so the race exercises reaping, not liveness.
   printf '%s\n' "$(dead_pid)" > "$steal/pid"
+  seed_lock_namespace "$steal"
   cat > "$fakebin/rm" <<'SH'
 #!/usr/bin/env bash
 last=
@@ -1009,6 +1018,7 @@ test_lock_reclaims_reused_pid_lock() {
   unrelated=$!
   mkdir "$owner"
   printf '%s\n' "$unrelated" > "$owner/pid"
+  seed_lock_namespace "$owner"
   printf '%s\n' "$holder_start" > "$owner/pid-start"
   ln -s "$owner" "$lockdir"
   out=$(FM_STATE_OVERRIDE="$state" bash -c '
@@ -1099,6 +1109,7 @@ test_lock_reclaims_holder_whose_identity_no_longer_recomputes() {
       rm -rf "$lockdir"
       mkdir "$lockdir"
       printf '%s\n' "$live" > "$lockdir/pid"
+      seed_lock_namespace "$lockdir"
       case "$case_name" in
         mismatched) printf '%s\n' "identity no current rendering produces" > "$lockdir/pid-identity" ;;
         matching) printf '%s\n' "$identity" > "$lockdir/pid-identity" ;;
@@ -1155,6 +1166,7 @@ test_lock_keeps_live_daemon_holder_with_stale_identity() {
     || fail "the legacy local-time identity does not differ from the current identity, so this case would pass vacuously ('$legacy')"
   mkdir -p "$lockdir"
   printf '%s\n' "$live" > "$lockdir/pid"
+  seed_lock_namespace "$lockdir"
   printf '%s\n' "$legacy" > "$lockdir/pid-identity"
   out=$(FM_STATE_OVERRIDE="$state" bash -c '
     . "$1"
@@ -1174,13 +1186,17 @@ test_lock_keeps_live_daemon_holder_with_stale_identity() {
 }
 
 test_lock_real_directory_residue() {
-  python3 - "$LIB" "$TMP_ROOT" "$(dead_pid)" <<'PY' || fail "real-directory lock recovery"
+  python3 - "$LIB" "$TMP_ROOT" "$(dead_pid)" "$(lock_namespace_record)" <<'PY' || fail "real-directory lock recovery"
 import os
 from pathlib import Path
 import subprocess
 import sys
 
-lib, root, dead = sys.argv[1:]
+lib, root, dead, namespace = sys.argv[1:]
+
+def seed(directory):
+    if namespace:
+        (directory / 'pid-namespace').write_text(namespace + '\n')
 for name in ('.lock.acquire', '.turnend-claude-blocks.lock'):
     for shape in ('nested', 'top-level'):
         state = Path(root) / ('real-dir-' + name + shape)
@@ -1191,6 +1207,7 @@ for name in ('.lock.acquire', '.turnend-claude-blocks.lock'):
             owner = path / (path.name + '.owner.fixture') if shape == 'nested' else path
             owner.mkdir(exist_ok=True)
             (owner / 'pid').write_text(dead + '\n')
+            seed(owner)
             (owner / 'pid-start').write_text('dead holder\n')
             os.utime(owner, (1, 1))
             os.utime(path, (1, 1))
@@ -1206,13 +1223,17 @@ PY
 }
 
 test_lock_real_directory_live_nested_owner() {
-  python3 - "$LIB" "$TMP_ROOT" "$(dead_pid)" <<'PY' || fail "live nested lock owner"
+  python3 - "$LIB" "$TMP_ROOT" "$(dead_pid)" "$(lock_namespace_record)" <<'PY' || fail "live nested lock owner"
 import os
 from pathlib import Path
 import subprocess
 import sys
 
-lib, root, dead = sys.argv[1:]
+lib, root, dead, namespace = sys.argv[1:]
+
+def seed(directory):
+    if namespace:
+        (directory / 'pid-namespace').write_text(namespace + '\n')
 for suffix in ('', '.steal'):
     state = Path(root) / ('real-dir-live' + suffix)
     state.mkdir()
@@ -1220,10 +1241,12 @@ for suffix in ('', '.steal'):
     for path in (lock, Path(str(lock) + '.steal')):
         path.mkdir()
         (path / 'pid').write_text(dead + '\n')
+        seed(path)
         owner = path / (path.name + '.owner.fixture')
         owner.mkdir()
         (owner / 'pid').write_text(str(os.getpid()) + '\n' if path == Path(str(lock) + suffix)
                                    else dead + '\n')
+        seed(owner)
         os.utime(owner, (1, 1))
         os.utime(path, (1, 1))
     result = subprocess.run(
@@ -1238,13 +1261,17 @@ PY
 }
 
 test_lock_real_directory_named_refusal() {
-  python3 - "$LIB" "$TMP_ROOT" "$(dead_pid)" <<'PY' || fail "named directory-lock refusal"
+  python3 - "$LIB" "$TMP_ROOT" "$(dead_pid)" "$(lock_namespace_record)" <<'PY' || fail "named directory-lock refusal"
 import os
 from pathlib import Path
 import subprocess
 import sys
 
-lib, root, dead = sys.argv[1:]
+lib, root, dead, namespace = sys.argv[1:]
+
+def seed(directory):
+    if namespace:
+        (directory / 'pid-namespace').write_text(namespace + '\n')
 for suffix in ('', '.steal'):
     state = Path(root) / ('real-dir-refusal' + suffix)
     state.mkdir()
@@ -1253,6 +1280,7 @@ for suffix in ('', '.steal'):
     for path in (lock, Path(str(lock) + '.steal')):
         path.mkdir()
         (path / 'pid').write_text(dead + '\n')
+        seed(path)
         os.utime(path, (1, 1))
     (wedged / 'unrecognized-record').write_text('preserve me\n')
     os.utime(wedged, (1, 1))
@@ -1275,14 +1303,18 @@ test_lock_real_directory_permission_refusal() {
   fi
   # Triage #8275 requires a prompt named refusal. Missing search permission
   # must not turn either session claim path back into an unbounded wait.
-  python3 - "$LIB" "$ROOT/bin/fm-lock.sh" "$TMP_ROOT" "$(dead_pid)" <<'PY' || fail "inaccessible directory-lock refusal"
+  python3 - "$LIB" "$ROOT/bin/fm-lock.sh" "$TMP_ROOT" "$(dead_pid)" "$(lock_namespace_record)" <<'PY' || fail "inaccessible directory-lock refusal"
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 
-lib, script, root, dead = sys.argv[1:]
+lib, script, root, dead, namespace = sys.argv[1:]
+
+def seed(directory):
+    if namespace:
+        (directory / 'pid-namespace').write_text(namespace + '\n')
 fixture = Path(root) / 'permission-refusal'
 fixture.mkdir()
 harness = fixture / 'claude'
@@ -1297,6 +1329,7 @@ for mode in ('library', 'new-session', 'own-session'):
         for path in (lock, Path(str(lock) + '.steal')):
             path.mkdir()
             (path / 'pid').write_text(dead + '\n')
+            seed(path)
             os.utime(path, (1, 1))
         wedged.chmod(0o600)
         try:
@@ -1409,19 +1442,24 @@ PY
 }
 
 test_lock_real_directory_default_wait() {
-  python3 - "$LIB" "$TMP_ROOT" "$(dead_pid)" <<'PY' || fail "ordinary directory-lock wait"
+  python3 - "$LIB" "$TMP_ROOT" "$(dead_pid)" "$(lock_namespace_record)" <<'PY' || fail "ordinary directory-lock wait"
 import os
 from pathlib import Path
 import subprocess
 import sys
 import time
 
-lib, root, dead = sys.argv[1:]
+lib, root, dead, namespace = sys.argv[1:]
+
+def seed(directory):
+    if namespace:
+        (directory / 'pid-namespace').write_text(namespace + '\n')
 state = Path(root) / 'real-dir-default-wait'
 state.mkdir()
 lock = state / '.contend.lock'
 lock.mkdir()
 (lock / 'pid').write_text(dead + '\n')
+seed(lock)
 record = lock / 'unrecognized-record'
 record.write_text('preserve me\n')
 os.utime(lock, (1, 1))
@@ -1468,14 +1506,18 @@ test_lock_failed_create_discards_owner() {
 }
 
 test_session_lock_real_directory_residue() {
-  python3 - "$ROOT/bin/fm-lock.sh" "$TMP_ROOT" "$(dead_pid)" <<'PY' || fail "session-lock directory recovery/refusal"
+  python3 - "$ROOT/bin/fm-lock.sh" "$TMP_ROOT" "$(dead_pid)" "$(lock_namespace_record)" <<'PY' || fail "session-lock directory recovery/refusal"
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 
-script, root, dead = sys.argv[1:]
+script, root, dead, namespace = sys.argv[1:]
+
+def seed(directory):
+    if namespace:
+        (directory / 'pid-namespace').write_text(namespace + '\n')
 harness = Path(root) / 'claude'
 harness.symlink_to(shutil.which('bash'))
 for mode in ('recover', 'refuse', 'own-refuse'):
@@ -1488,6 +1530,7 @@ for mode in ('recover', 'refuse', 'own-refuse'):
         owner = path / (path.name + '.owner.fixture')
         owner.mkdir()
         (owner / 'pid').write_text(dead + '\n')
+        seed(owner)
         os.utime(owner, (1, 1))
         os.utime(path, (1, 1))
     if mode != 'recover':
@@ -1585,12 +1628,14 @@ test_lock_bounded_wait_earns_one_grace_window_for_unpublished_pid() {
     . "$1"
     live=$4
     owner=$(fm_lock_owner_dir "$2") || exit 20
+    fm_lock_write_namespace "$owner" || exit 25
     ln -s "$owner" "$2" || exit 21
     start=$SECONDS
     if fm_lock_acquire_wait_max "$2" 1; then rc=0; else rc=1; fi
     printf "rc=%s elapsed=%s pid=%s\n" "$rc" "$((SECONDS - start))" "$(cat "$2/pid" 2>/dev/null || true)"
     fm_lock_release "$2" || true
     owner=$(fm_lock_owner_dir "$3") || exit 22
+    fm_lock_write_namespace "$owner" || exit 26
     printf "%s\n" "$live" > "$owner/pid" || exit 23
     ln -s "$owner" "$3" || exit 24
     start=$SECONDS
@@ -2609,6 +2654,7 @@ test_startup_cleanup_waits_for_inflight_lock_mutations() {
       fakebin="$dir/fakebin"
       mkdir "$state/.wake-queue.lock.owner.foreign"
       printf '%s\n' "$$" > "$state/.wake-queue.lock.owner.foreign/pid"
+      seed_lock_namespace "$state/.wake-queue.lock.owner.foreign"
       cat > "$fakebin/$tool" <<'SH'
 #!/usr/bin/env bash
 # Model an external mutation that outlives the watcher's fatal signal, even
