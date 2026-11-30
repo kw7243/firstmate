@@ -59,6 +59,7 @@ install_scripts() {
            fm-arm-pretool-check.sh fm-cd-pretool-check.sh fm-subagent-pretool-check.sh \
            fm-claude-stop-autoarm.sh fm-hook-host-lib.sh \
            fm-primary-scope-lib.sh fm-supervision-lib.sh fm-wake-lib.sh fm-path-lib.sh \
+           fm-process-identity-lib.sh \
            fm-session-lock-lib.sh fm-omp-process-lib.sh fm-cursor-lib.sh fm-gemini-lib.sh fm-hermes-process-lib.sh fm-operational-input.sh \
            fm-supervision-instructions.sh fm-harness.sh fm-lock.sh \
            fm-gate-refuse-lib.sh fm-afk-contract.sh fm-classify-lib.sh fm-timeout-lib.sh \
@@ -189,6 +190,9 @@ make_healthy_watcher() {
   }
   identity=$(fm_test_pid_identity "$pid")
   printf '%s\n' "$pid" > "$dir/state/.watch.lock/pid"
+  FM_STATE_OVERRIDE="$dir/state" bash -c '. "$1"; fm_lock_write_namespace "$2"' \
+    _ "$dir/bin/fm-wake-lib.sh" "$dir/state/.watch.lock" \
+    || fail "could not record the healthy watcher's namespace"
   printf '%s\n' "$dir" > "$dir/state/.watch.lock/fm-home"
   printf '%s\n' "$dir/bin/fm-watch.sh" > "$dir/state/.watch.lock/watcher-path"
   printf '%s\n' "$identity" > "$dir/state/.watch.lock/pid-identity"
