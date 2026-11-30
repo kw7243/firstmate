@@ -576,8 +576,8 @@ fm_lock_same_namespace() {  # <lockdir>
 
 # True when lock $1's namespace does not bar a stale check: its own record
 # matches, or it is a real directory with no visible top-level pid (none, or
-# entries this process cannot search). fm_lock_reap_dead_directory then judges
-# its nested owners or names the directory it cannot enter.
+# entries this process cannot search). fm_lock_reap_dead_directory then applies
+# the namespace rule to its records or names the directory it cannot enter.
 fm_lock_namespace_judgeable() {  # <lockdir>
   if [ -d "$1" ] && [ ! -L "$1" ] && [ ! -e "$1/pid" ]; then
     return 0
@@ -892,15 +892,24 @@ fm_lock_mid_acquire_is_fresh() {
   return 1
 }
 
+# True when real directory $1 holds a nested owner record directory.
+fm_lock_has_nested_owner() {  # <lockdir> <base>
+  local owner
+  for owner in "$1/$2.owner."*; do
+    [ -d "$owner" ] && [ ! -L "$owner" ] && return 0
+  done
+  return 1
+}
+
 # A real directory can contain owner records left inside it instead of being
 # the symlink to one owner record. Age never overrides a live nested holder,
-# and a nested pid without this namespace's record stays unknown.
+# and a nested owner without this namespace's record stays unknown.
 fm_lock_nested_owners_stale() {
   local lockdir=$1 base=${2:-${1##*/}} owner pid
   for owner in "$lockdir/$base.owner."*; do
     [ -d "$owner" ] && [ ! -L "$owner" ] || continue
+    fm_lock_same_namespace "$owner" || return 1
     pid=$(cat "$owner/pid" 2>/dev/null || true)
-    [ -z "$pid" ] || fm_lock_same_namespace "$owner" || return 1
     fm_lock_holder_alive "$owner" "$pid" && return 1
     fm_lock_mid_acquire_is_fresh "$owner" "$pid" && return 1
   done
@@ -909,8 +918,11 @@ fm_lock_nested_owners_stale() {
 
 # Pin cleanup to the real directory through cwd. Competing reapers may remove
 # its name and publish a successor symlink, but cleanup cannot follow that
-# successor and rmdir cannot unlink it. Unknown contents remain untouched, and
-# a top-level or nested pid is judged only under a matching namespace record.
+# successor and rmdir cannot unlink it. Unknown contents remain untouched.
+# A pid, or the age of a directory with no pid, counts only under a matching
+# namespace record; a directory with no pid that holds nested owner records is
+# judged through theirs. When unknown contents block removal, this namespace's
+# record is restored so the next attempt can judge the residue and name it.
 fm_lock_reap_dead_directory() {
   local lockdir=$1 lock_abs base rc directory_pid nested_owner
   lock_abs=$(fm_lock_abs_path "$lockdir") || return 1
@@ -931,7 +943,9 @@ fm_lock_reap_dead_directory() {
     fi
     [ ! -L "$lock_abs" ] && [ . -ef "$lock_abs" ] || exit 1
     directory_pid=$(cat ./pid 2>/dev/null || true)
-    [ -z "$directory_pid" ] || fm_lock_same_namespace . || exit 1
+    if [ -n "$directory_pid" ] || ! fm_lock_has_nested_owner . "$base"; then
+      fm_lock_same_namespace . || exit 1
+    fi
     fm_lock_holder_alive "$lock_abs" "$directory_pid" && exit 1
     fm_lock_mid_acquire_is_fresh . "$directory_pid" && exit 1
     fm_lock_nested_owners_stale . "$base" || exit 1
@@ -942,6 +956,7 @@ fm_lock_reap_dead_directory() {
     fm_lock_clean_known_files .
     rmdir -- "$lock_abs" 2>/dev/null && exit 0
     [ . -ef "$lock_abs" ] || exit 1
+    fm_lock_write_namespace . 2>/dev/null || true
     exit 2
   ); then
     return 0

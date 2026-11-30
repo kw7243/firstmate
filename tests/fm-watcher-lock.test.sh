@@ -1222,6 +1222,35 @@ PY
   pass "dead real-directory primary and steal locks recover without leaked owners"
 }
 
+# The fork's namespace rule also governs directory residue: neither an old
+# directory with no pid nor a nested owner's dead pid proves anything without
+# this namespace's record, so recovery keeps both and only waits.
+test_lock_real_directory_unknown_namespace_preserved() {
+  local dir state lock owner shape
+  if [ "$(uname)" != Linux ]; then
+    pass "SKIP unknown-namespace directory residue: namespace records are Linux-only"
+    return
+  fi
+  for shape in empty nested; do
+    dir=$(make_case "real-dir-unknown-$shape")
+    state="$dir/state"
+    lock="$state/.contend.lock"
+    owner="$lock/.contend.lock.owner.fixture"
+    mkdir "$lock"
+    if [ "$shape" = nested ]; then
+      mkdir "$owner"
+      printf '%s\n' "$(dead_pid)" > "$owner/pid"
+      touch -t 200001010000 "$owner"
+    fi
+    touch -t 200001010000 "$lock"
+    FM_STATE_OVERRIDE="$state" bash -c '. "$1"; if fm_lock_acquire_wait_max "$2" 1; then exit 10; fi' \
+      _ "$LIB" "$lock" || fail "$shape directory residue without this namespace's record was reclaimed"
+    [ -d "$lock" ] && [ ! -L "$lock" ] || fail "$shape directory residue was replaced"
+    [ "$shape" = empty ] || [ -f "$owner/pid" ] || fail "the nested owner's record was discarded"
+  done
+  pass "directory residue without this namespace's record stays unknown and is preserved"
+}
+
 test_lock_real_directory_live_nested_owner() {
   python3 - "$LIB" "$TMP_ROOT" "$(dead_pid)" "$(lock_namespace_record)" <<'PY' || fail "live nested lock owner"
 import os
@@ -3053,6 +3082,7 @@ test_lock_respects_live_holder_matching_its_start_time
 test_lock_reclaims_holder_whose_identity_no_longer_recomputes
 test_lock_keeps_live_daemon_holder_with_stale_identity
 test_lock_real_directory_residue
+test_lock_real_directory_unknown_namespace_preserved
 test_lock_real_directory_live_nested_owner
 test_lock_real_directory_named_refusal
 test_lock_real_directory_permission_refusal
