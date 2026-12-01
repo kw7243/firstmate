@@ -449,8 +449,11 @@ try:
     assert [run['status'] for run in runs] == ['completed'], runs
     assert requests, 'the model fixture received no request'
     first = requests[0].replace('\\n', '\n')
-    # The lock line proves the digest itself ran rather than a stand-down.
-    assert 'lock acquired: harness pid' in first, 'the SessionStart digest did not reach model context'
+    # The LOCK outcome proves the digest itself ran rather than a stand-down.
+    # A Codex SessionStart hook carries no trusted Codex tool-session identity
+    # (CODEX_THREAD_ID), so this fork's lock rule keeps the session read-only.
+    assert 'cannot verify the Codex tool session identity' in first, 'the SessionStart digest did not reach model context'
+    assert 'READ-ONLY SESSION' in first, 'the unverified Codex session was not marked read-only'
     harness = [line.strip() for line in first.splitlines() if 'primary harness:' in line][:1]
     assert 'primary harness: codex' in first, f'the digest did not detect the installed Codex: {harness}'
     assert 'Mode: Codex foreground checkpoint.' in first, "the digest did not render Codex's protocol"
