@@ -1,0 +1,12 @@
+== case A: legacy numeric state/.lock owned by a live non-harness process (sleep pid 2009829)
+error: session owner cannot be verified in this process view; preserve the lock and operate read-only until resolved
+[exit=1]
+lock line1 after: 2009829
+== case B: legacy numeric state/.lock owned by another user's process (pid 1, root)
+error: session owner cannot be verified in this process view; preserve the lock and operate read-only until resolved
+[exit=1]
+lock line1 after: 1
+== case C: legacy numeric state/.lock whose pid is dead (pid 2009829, now exited)
+lock acquired: harness pid 1850468
+[exit=0]
+lock line1 after: 1850468

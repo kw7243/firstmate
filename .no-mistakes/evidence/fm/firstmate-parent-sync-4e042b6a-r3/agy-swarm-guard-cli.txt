@@ -1,0 +1,14 @@
+staged standalone primary home (git init, branch main) from gate worktree
+== tool=swarm
+{"decision":"deny","reason":"[subagent-dispatch] the firstmate primary dispatches through the fleet, not the harness's own delegation tools: work started that way has no durable fleet record, leaves every firstmate guard inert, and dies with this session. Instead, first classify the work under the AGENTS.md intake contract, then use bin/fm-brief.sh followed by bin/fm-spawn.sh for dispatched work (blocked tool: swarm, delegation-shaped on \"swarm\"). Launch the session with FM_ALLOW_SUBAGENT=1 for a deliberate exception."}
+ [exit=0]
+== tool=Swarm
+{"decision":"deny","reason":"[subagent-dispatch] the firstmate primary dispatches through the fleet, not the harness's own delegation tools: work started that way has no durable fleet record, leaves every firstmate guard inert, and dies with this session. Instead, first classify the work under the AGENTS.md intake contract, then use bin/fm-brief.sh followed by bin/fm-spawn.sh for dispatched work (blocked tool: Swarm, delegation-shaped on \"swarm\"). Launch the session with FM_ALLOW_SUBAGENT=1 for a deliberate exception."}
+ [exit=0]
+== tool=invoke_subagent
+{"decision":"deny","reason":"[subagent-dispatch] the firstmate primary dispatches through the fleet, not the harness's own delegation tools: work started that way has no durable fleet record, leaves every firstmate guard inert, and dies with this session. Instead, first classify the work under the AGENTS.md intake contract, then use bin/fm-brief.sh followed by bin/fm-spawn.sh for dispatched work (blocked tool: invoke_subagent, delegation-shaped on \"agent\"). Launch the session with FM_ALLOW_SUBAGENT=1 for a deliberate exception."}
+ [exit=0]
+== tool=run_command
+ [exit=0]
+== tool=view_file
+ [exit=0]
