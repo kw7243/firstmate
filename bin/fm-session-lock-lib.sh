@@ -706,8 +706,9 @@ EOF
 #                the value left for a local pid that never gets classified
 #                (empty, non-numeric, or the literal zero).
 # Only "readable" answers an identity question; the other three carry no
-# identity, and the two rules below own what each one means for ownership and
-# for recovery: fm_harness_pid_alive and fm_session_lock_pid_blocks_reclaim.
+# identity. fm_harness_pid_alive owns what each one means for ownership, and
+# fm_session_lock_inspect owns the lock classification every recovery caller
+# applies.
 fm_session_lock_pid_verdict() {
   local pid=$1 winpid rc=0 comm
   FM_SESSION_LOCK_PID_VERDICT=unreadable
@@ -788,7 +789,10 @@ fm_session_pid_identity() {  # <value>
 # that still matches holds the lock, and an unreadable-but-live owner is refused
 # rather than guessed at. A dead record, a reused pid whose readable identity is
 # not a verified harness, a malformed or all-zero record, and an owner this
-# session can read but cannot signal are all reclaimable.
+# session can read but cannot signal are all reclaimable under this pid-only
+# rule. No session-lock recovery caller applies it: bin/fm-lock.sh and the
+# recovery guards reclaim only an owner fm_session_lock_inspect proves stale,
+# and refuse the unknown cases this rule would reclaim.
 #
 # The all-zero form is refused here rather than in the shared
 # fm_session_pid_valid, because that predicate answers "is this value usable at
@@ -814,18 +818,13 @@ fm_session_lock_pid_blocks_reclaim() {
   esac
 }
 
-# True when the owner recorded in state dir $1 must not be reclaimed. A
-# namespace-qualified owner may be reclaimed only once inspection proves it
-# stale; every other record keeps fm_session_lock_pid_blocks_reclaim.
+# True when the owner recorded in state dir $1 must not be reclaimed: it may be
+# reclaimed only once fm_session_lock_inspect proves it stale, so a held,
+# unknown, or unreadable owner keeps every recovery caller inert.
 fm_session_lock_owner_blocks_reclaim() {  # <state>
-  local pid
-  if fm_session_lock_namespace_qualified "$1"; then
-    fm_session_lock_inspect "$1"
-    case "$FM_LOCK_INSPECT_STATE" in free|stale) return 1 ;; esac
-    return 0
-  fi
-  pid=$(cat "$1/.lock" 2>/dev/null || true)
-  fm_session_lock_pid_blocks_reclaim "$pid"
+  fm_session_lock_inspect "$1"
+  case "$FM_LOCK_INSPECT_STATE" in free|stale) return 1 ;; esac
+  return 0
 }
 
 # --- trusted same-session identity -------------------------------------------
@@ -1031,14 +1030,6 @@ _fm_session_lock_remember_sandboxed() {  # <ancestry-pids>
   fi
 }
 
-# True when state dir $1's owner is judged only through namespace-qualified
-# inspection: a Codex record, or a native Codex or sandboxed caller reading any
-# record. $2 is an ancestry list an earlier walk already produced.
-fm_session_lock_namespace_qualified() {  # <state> [<ancestry-pids>]
-  fm_session_lock_codex_record_present "$1" || fm_session_lock_sandboxed_caller \
-    || fm_session_lock_codex_ancestor_pid "${2:-}" >/dev/null
-}
-
 # Output globals are read only after this parser succeeds. Metadata is bound
 # to the numeric lock and is exactly one record, never shell input.
 fm_session_lock_read_codex_record() {  # <state> <lock-pid>
@@ -1136,33 +1127,21 @@ fm_session_lock_owned_by_self() {
   fm_harness_pid_alive "$lock_pid"
 }
 
-# True when state dir $1 records a lock owner outside this process's contiguous
-# harness ancestry that this session must not reclaim and did not record under
-# its own trusted Claude session id - a live verified harness, or a live owner
-# whose identity cannot be read. A record fm_session_lock_namespace_qualified
-# names is instead foreign only when that inspection proves a held lock that
-# fm_session_lock_owned_by_self does not accept. Sets
-# FM_SESSION_LOCK_FOREIGN_OWNER_PID for a diagnostic caller.
-# Malformed, missing, dead, and ancestry-uncertain locks are not foreign-owner
+# True when inspection proves a held lock that fm_session_lock_owned_by_self
+# does not accept. Sets FM_SESSION_LOCK_FOREIGN_OWNER_PID for a diagnostic
+# caller. Malformed, missing, stale, and unknown locks are not foreign-live-owner
 # evidence.
 # shellcheck disable=SC2034 # Output global, read by the sourcing guard caller.
 FM_SESSION_LOCK_FOREIGN_OWNER_PID=
 fm_session_lock_foreign_owner_live() {
-  local state=$1 lock_pid pids
+  local state=$1 lock_pid
   FM_SESSION_LOCK_FOREIGN_OWNER_PID=
   [ -f "$state/.lock" ] && [ ! -L "$state/.lock" ] || return 1
   lock_pid=$(cat "$state/.lock" 2>/dev/null || true)
   fm_session_pid_valid "$lock_pid" || return 1
-  pids=$(fm_harness_ancestry_pids) || return 1
-  if fm_session_lock_namespace_qualified "$state" "$pids"; then
-    fm_session_lock_owned_by_self "$state" && return 1
-    fm_session_lock_inspect "$state"
-    [ "$FM_LOCK_INSPECT_STATE" = held ] || return 1
-  else
-    fm_session_lock_pid_blocks_reclaim "$lock_pid" || return 1
-    fm_harness_pid_listed "$lock_pid" "$pids" && return 1
-    fm_session_lock_same_session "$state" "$pids" && return 1
-  fi
+  fm_session_lock_owned_by_self "$state" && return 1
+  fm_session_lock_inspect "$state"
+  [ "$FM_LOCK_INSPECT_STATE" = held ] || return 1
   # shellcheck disable=SC2034 # Output global, read by the sourcing guard caller.
   FM_SESSION_LOCK_FOREIGN_OWNER_PID=$lock_pid
   return 0

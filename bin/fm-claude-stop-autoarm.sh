@@ -20,7 +20,7 @@
 #     ancestor, or a live lock was recorded under this same trusted Claude
 #     session id (which is what keeps a background session arming after its
 #     transient helper chain is recycled).
-#     When the shared fm_session_lock_pid_blocks_reclaim verdict refuses to
+#     When the shared fm_session_lock_owner_blocks_reclaim verdict refuses to
 #     reclaim the recorded owner, the hook stays inert; otherwise it delegates
 #     guarded recovery to bin/fm-lock.sh and then re-verifies ownership.
 #     A missing lock, a malformed record, or unresolved ancestry stays inert too,
@@ -249,9 +249,9 @@ fm_primary_scope_matches "$FM_ROOT" "$STATE" || exit 0
 # --- identity: only the lock-owning session's hooks may arm ------------------
 # A prior session may have died after leaving its harness identity in .lock.
 # Use the shared fm_session_lock_owner_blocks_reclaim verdict to recognize only
-# that stale-owner case; it resolves a tagged identity too, so a dead Windows
-# session is still recoverable rather than being read as a malformed lock nobody
-# may ever clear.
+# that stale-owner case, as fm_session_lock_inspect classifies it; it resolves a
+# tagged identity too, so a dead Windows session is still recoverable rather
+# than being read as a malformed lock nobody may ever clear.
 # Defer the mutating claim until after the unchanged AFK and need gates, so an
 # idle or away home remains byte-for-byte inert. Missing or malformed locks are
 # uncertainty rather than stale-owner evidence and remain inert.

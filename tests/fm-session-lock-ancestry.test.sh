@@ -704,20 +704,25 @@ $current_row"
   [ "$status" -eq 0 ] || fail "fm-lock.sh refused a tagged owner absent from the Windows table: $out"
   [ "$(cat "$home/state/.lock")" = 'win:7300' ] || fail "a dead tagged owner was not replaced by the current session"
 
+  # A reused pid naming a live non-harness, and a record that names no usable
+  # owner, are unknown to inspection, so acquisition refuses them as
+  # unverifiable owners and preserves the record.
   printf 'win:7204\n' > "$home/state/.lock"
   printf 'S1\n' > "$home/state/.lock-session"
   if out=$(attempt_lock 7300 S2 "$reused_table" 0 '' 2>&1); then status=0; else status=$?; fi
-  [ "$status" -eq 0 ] || fail "fm-lock.sh refused a reused tagged pid naming a non-harness: $out"
-  [ "$(cat "$home/state/.lock")" = 'win:7300' ] || fail "a reused non-harness pid was not reclaimed"
+  [ "$status" -eq 1 ] || fail "fm-lock.sh reclaimed a reused tagged pid naming a non-harness: $out"
+  case "$out" in *'session owner cannot be verified'*) ;; *) fail "a reused non-harness tagged owner was not refused as unverifiable: $out" ;; esac
+  [ "$(cat "$home/state/.lock")" = 'win:7204' ] || fail "a reused non-harness tagged owner lock was replaced"
 
   for record in '' '   ' not-a-pid 0 00 000 0000 win: win:7abc; do
     printf '%s\n' "$record" > "$home/state/.lock"
     printf 'S1\n' > "$home/state/.lock-session"
     if out=$(attempt_lock 7300 S2 "$dead_table" 0 '' 2>&1); then status=0; else status=$?; fi
-    [ "$status" -eq 0 ] || fail "fm-lock.sh refused non-owner record '$record': $out"
-    [ "$(cat "$home/state/.lock")" = 'win:7300' ] || fail "non-owner record '$record' was not replaced"
+    [ "$status" -eq 1 ] || fail "fm-lock.sh reclaimed non-owner record '$record': $out"
+    case "$out" in *'session owner cannot be verified'*) ;; *) fail "non-owner record '$record' was not refused as unverifiable: $out" ;; esac
+    [ "$(cat "$home/state/.lock")" = "$record" ] || fail "non-owner record '$record' was replaced"
   done
-  pass "session-lock: fm-lock.sh protects valid tagged owners and reclaims dead or malformed records"
+  pass "session-lock: fm-lock.sh protects valid tagged owners, reclaims dead ones, and refuses unverifiable records"
 }
 
 test_windows_published_pid_needs_its_claude_session_id() {
@@ -1714,7 +1719,7 @@ SH
   lib_eval "$fakebin" 'fm_harness_ancestry_under_omp_worker' \
     || fail "a broker-hosted command was not reported as running under an omp daemon worker"
 
-  # A lock pinned to the broker is stale, so the next session can reclaim it.
+  # A lock pinned to the broker is not a harness's, so it never reads as held.
   if lib_eval "$fakebin" 'fm_harness_pid_alive 800'; then
     fail "a live omp daemon broker was recognized as a harness"
   fi
@@ -1723,16 +1728,17 @@ SH
   printf '800\n' > "$dir/state/.lock"
   got=$(lib_eval "$fakebin" "fm_session_lock_inspect '$dir/state'; printf '%s' \"\$FM_LOCK_INSPECT_STATE\"")
   [ "$got" != held ] || fail "a lock recorded with the omp daemon broker pid read as held"
-  pass "session-lock: an omp daemon worker is never the session, and a lock pinned to one is stale"
+  pass "session-lock: an omp daemon worker is never the session, and a lock pinned to one never reads as held"
 }
 
 # The same shape through the real bin/fm-lock.sh, in a real process tree. The
 # fake worker is invoked exactly as omp starts one - `omp __omp_worker_daemon_broker`
 # - by running a script of that name from its own directory. Under it the
 # acquisition must fail and say why instead of recording the worker; the session
-# acquiring directly must then reclaim a lock that a live worker pid pinned.
+# acquiring directly must then refuse, as unverifiable, a lock that a live worker
+# pid pinned.
 test_e2e_fm_lock_under_omp_daemon_worker() {
-  local dir session_pid
+  local dir
   dir="$TMP_ROOT/e2e-omp-daemon-worker"
   mkdir -p "$dir/state" "$dir/worker"
   cat > "$dir/worker/__omp_worker_daemon_broker" <<'SH'
@@ -1747,10 +1753,10 @@ SH
   cat > "$dir/session.sh" <<'SH'
 cd "$FM_HOME/worker" || exit 1
 WORKER_MODE=lock "$OMP" __omp_worker_daemon_broker
-printf '%s\n' "$$" > "$FM_HOME/state/session-pid"
 WORKER_MODE=hold "$OMP" __omp_worker_daemon_broker &
 held=$!
 printf '%s\n' "$held" > "$FM_HOME/state/.lock"
+printf '%s\n' "$held" > "$FM_HOME/state/held-pid"
 "$FM_LOCK" > "$FM_HOME/state/session.out" 2>&1
 printf '%s\n' "$?" > "$FM_HOME/state/session.rc"
 kill "$held" 2>/dev/null
@@ -1762,12 +1768,16 @@ SH
     "fm-lock.sh under an omp daemon worker must refuse: $(cat "$dir/state/worker.out")"
   grep -q 'omp daemon worker' "$dir/state/worker.out" \
     || fail "the refusal does not name the omp daemon worker: $(cat "$dir/state/worker.out")"
-  session_pid=$(tr -d '[:space:]' < "$dir/state/session-pid")
-  expect_code 0 "$(tr -d '[:space:]' < "$dir/state/session.rc")" \
-    "the session could not reclaim a lock pinned to a live omp daemon worker: $(cat "$dir/state/session.out")"
-  [ "$(tr -d '[:space:]' < "$dir/state/.lock")" = "$session_pid" ] \
-    || fail "the reclaimed lock names $(cat "$dir/state/.lock"), expected the omp session $session_pid"
-  pass "session-lock e2e: fm-lock.sh refuses under an omp daemon worker and the session reclaims a worker-pinned lock"
+  # A live omp daemon worker is not a verified harness, so a lock already
+  # pinned to one is an unknown owner: the session refuses it as unverifiable
+  # and preserves it rather than reclaiming a live process's record.
+  expect_code 1 "$(tr -d '[:space:]' < "$dir/state/session.rc")" \
+    "the session reclaimed a lock pinned to a live omp daemon worker: $(cat "$dir/state/session.out")"
+  grep -q 'session owner cannot be verified' "$dir/state/session.out" \
+    || fail "a worker-pinned lock was not refused as unverifiable: $(cat "$dir/state/session.out")"
+  [ "$(tr -d '[:space:]' < "$dir/state/.lock")" = "$(tr -d '[:space:]' < "$dir/state/held-pid")" ] \
+    || fail "the worker-pinned lock was replaced: $(cat "$dir/state/.lock")"
+  pass "session-lock e2e: fm-lock.sh refuses under an omp daemon worker and preserves a worker-pinned lock"
 }
 
 test_version_named_session_is_identified_on_both_platforms

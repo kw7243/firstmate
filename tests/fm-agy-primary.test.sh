@@ -296,10 +296,13 @@ test_sessionstart_agy_primary_secondmate_and_worktree_scope() {
 
 # --- 3. bin/fm-turnend-guard-agy.sh & bin/fm-turnend-guard.sh --agy ----------
 
+# The lock names the fake agy session ($PPID of its command shell), which owns
+# it through harness ancestry; the shell itself is a live non-harness, which
+# fm-lock.sh refuses as an unverifiable owner.
 run_agy_stop() {
   local dir=$1 payload=$2
   AGY_CHILD_CMD='
-    printf "%s\n" "$$" > "$FM_HOME/state/.lock"
+    printf "%s\n" "$PPID" > "$FM_HOME/state/.lock"
     "$FM_HOME/bin/fm-turnend-guard-agy.sh"
   '
   printf '%s' "$payload" | run_under_agy FM_HOME="$dir" FM_AGY_PARK_POLL=1 2>/dev/null

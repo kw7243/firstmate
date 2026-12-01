@@ -20,11 +20,12 @@
 # call, not the session. The stable thread generation binds deferred work.
 # A Codex record, or any record read by a native Codex caller or by a caller
 # whose harness is its PID namespace's init, is judged only through
-# namespace-qualified inspection: a foreign transient or
-# unreadable owner stays unknown and cannot be reclaimed on age, PID
+# namespace-qualified inspection. For every caller, an owner that
+# fm_session_lock_inspect cannot prove free, stale, or held - a foreign
+# transient, unreadable, unsignalable, or live non-harness owner, or a malformed
+# record - stays unknown and is refused rather than reclaimed on age, PID
 # coincidence, or absence from another process namespace. Numeric equality
-# with this session's anchor never confirms ownership by itself. Every other
-# record keeps the fm_session_lock_pid_blocks_reclaim rule. Publication and
+# with this session's anchor never confirms ownership by itself. Publication and
 # rollback of the sidecar and numeric record remain one claimed transaction.
 #
 # Acquisition serializes through state/.lock.acquire. Both claim paths use
@@ -298,10 +299,9 @@ refuse_uncertain_owner() {
 }
 
 # Decide whether the recorded owner blocks this acquisition. A confirmed own
-# lock exits, or returns to publish a Codex record or to re-anchor. A held
-# owner refuses. A record fm_session_lock_namespace_qualified names refuses any
-# owner it cannot verify. Every other unverified record keeps the shared
-# fm_session_lock_pid_blocks_reclaim rule.
+# lock exits, or returns to publish a Codex record or to re-anchor. A free or
+# stale owner is reclaimed and a held owner refuses. Any owner inspection leaves
+# unknown refuses as unverifiable, whatever the caller or record form.
 check_previous_owner() {
   [ -z "$REANCHOR" ] || return 0
   if fm_session_lock_owned_by_self "$STATE"; then
@@ -320,13 +320,7 @@ check_previous_owner() {
       exit 1
       ;;
   esac
-  if fm_session_lock_namespace_qualified "$STATE"; then
-    refuse_uncertain_owner
-  fi
-  if fm_session_lock_pid_blocks_reclaim "$FM_LOCK_INSPECT_PID"; then
-    refuse_live_owner "$FM_LOCK_INSPECT_PID"
-  fi
-  return 0
+  refuse_uncertain_owner
 }
 
 check_previous_owner

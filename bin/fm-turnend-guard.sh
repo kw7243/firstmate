@@ -315,9 +315,9 @@ block_stop() {
   exit 2
 }
 
-# Another live session owns the home lock under the shared
-# `fm_session_lock_pid_blocks_reclaim` verdict and is neither this session's
-# harness ancestry nor its trusted id.
+# Another verified live session owns the home lock: fm_session_lock_inspect
+# classifies it held, and it is neither this session's harness ancestry nor its
+# trusted id.
 # This session is read-only and cannot arm or repair supervision without
 # stealing ownership, so blocking its Stop would create an impossible loop.
 # Report the ownership conflict as a diagnostic and let this turn end safely;

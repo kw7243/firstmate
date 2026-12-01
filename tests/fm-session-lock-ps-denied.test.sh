@@ -859,8 +859,9 @@ SH
     > "$dir/out" 2>&1 || rc=$?
   [ "$rc" -ne 0 ] || fail "acquisition took over an unreadable live owner"
   [ "$(cat "$dir/state/.lock")" = "$owner" ] || fail "acquisition replaced the unreadable owner"
-  grep -q 'another live firstmate session' "$dir/out" || fail "acquisition did not refuse the owner"
-  pass "acquisition refuses a live owner with unreadable identity"
+  grep -q 'session owner cannot be verified' "$dir/out" \
+    || fail "acquisition did not refuse the unreadable owner as unverifiable: $(cat "$dir/out")"
+  pass "acquisition refuses a live owner with unreadable identity as unverifiable"
 }
 
 test_partial_identity_reads_refuse() {
@@ -920,19 +921,25 @@ SH
   pass "partial identity reads block reclaim; successfully empty args remain readable"
 }
 
-test_nonpid_records_allow_acquisition() {
+# A record that names no pid is unknown to inspection, so acquisition refuses it
+# as an unverifiable owner and preserves it rather than replacing it.
+test_nonpid_records_are_refused_as_unverifiable() {
   local dir record
   dir="$TMP_ROOT/nonpid-acquisition"
   mkdir -p "$dir/named" "$dir/state"
   ln -s "$(command -v bash)" "$dir/named/claude"
   for record in '' '   ' 'not-a-pid'; do
     printf '%s\n' "$record" > "$dir/state/.lock"
-    env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_PID FM_STATE_OVERRIDE="$dir/state" \
+    if env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_PID FM_STATE_OVERRIDE="$dir/state" \
       "$dir/named/claude" -c 'bash "$1/bin/fm-lock.sh"; rc=$?; exit "$rc"' _ "$ROOT" \
-      > "$dir/out" 2>&1 || fail "non-pid record refused acquisition: $record"
-    [ "$(cat "$dir/state/.lock")" != "$record" ] || fail "non-pid record was not replaced"
+      > "$dir/out" 2>&1; then
+      fail "non-pid record allowed acquisition: '$record'"
+    fi
+    grep -q 'session owner cannot be verified' "$dir/out" \
+      || fail "non-pid record '$record' was not refused as unverifiable: $(cat "$dir/out")"
+    [ "$(cat "$dir/state/.lock")" = "$record" ] || fail "non-pid record '$record' was replaced"
   done
-  pass "empty, whitespace and non-numeric lock records allow acquisition"
+  pass "empty, whitespace and non-numeric lock records are refused as unverifiable and kept"
 }
 
 test_unreadable_verdict_returns_success() {
@@ -952,7 +959,7 @@ test_unreadable_verdict_returns_success() {
 
 test_unreadable_verdict_returns_success
 test_partial_identity_reads_refuse
-test_nonpid_records_allow_acquisition
+test_nonpid_records_are_refused_as_unverifiable
 
 test_unreadable_owner_refuses_acquisition
 test_denied_route_fields_parse_exactly

@@ -100,11 +100,12 @@ The script header owns the storm-bound mechanics, [configuration](configuration.
 The hook handles the session lock as follows:
 
 - A well-formed session-lock owner is a numeric PID, or a tagged `win:<pid>` value on a Cygwin-family Git Bash host.
-  The shared `fm_session_lock_pid_blocks_reclaim` verdict in `bin/fm-session-lock-lib.sh` is the one decision every recovery caller applies to that identity: an all-zero, proven-dead, reused non-harness, or live-but-unsignalable record stays reclaimable, while a readable verified harness and a live owner whose identity cannot be read keep recovery inert.
+  The shared `fm_session_lock_owner_blocks_reclaim` verdict in `bin/fm-session-lock-lib.sh` is the one decision every recovery caller applies to that identity: an owner is reclaimable only when `fm_session_lock_inspect` classifies it `stale`, such as a proven-dead owner or a Codex process owner whose start time changed.
+  A readable verified harness, a live owner whose identity cannot be read, a live non-harness or unsignalable owner, an all-zero record, and a foreign or unknown namespace-qualified owner all keep the competing hook inert, and `bin/fm-lock.sh` refuses them too.
   That library also owns the process-info fallback used when the `ps` binary cannot execute.
-- A Codex record, or any record read by a native Codex caller or by a caller whose harness is its PID namespace's init, is reclaimable only when `fm_session_lock_inspect` classifies it `stale`; `fm_session_lock_owner_blocks_reclaim` owns that composition, and a foreign or unknown namespace-qualified owner keeps the competing hook inert.
+- A Codex record, or any record read by a native Codex caller or by a caller whose harness is its PID namespace's init, is classified through namespace-qualified inspection.
 - An absent lock keeps the competing hook inert: with no recorded owner there is nothing stale to recover.
-- A malformed, empty, or otherwise unusable record is not an identity, so it never reaches that verdict: the competing hook stays inert, and a later `bin/fm-lock.sh` acquisition replaces the record.
+- A malformed, empty, or otherwise unusable record is not an identity, so it never reaches that verdict: the competing hook stays inert, and `bin/fm-lock.sh` refuses it as an unverifiable owner rather than replacing it.
 
 Whether the session owns that lock is the shared `fm_session_lock_owned_by_self` verdict in `bin/fm-session-lock-lib.sh`.
 With that verdict, a background session keeps arming after its transient helper chain is recycled.
