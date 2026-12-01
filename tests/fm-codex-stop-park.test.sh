@@ -22,7 +22,7 @@
 # session start, and turn-end guard are per-suite fixtures in a fixture
 # checkout, so no real watcher arm, digest, model, or fleet state is touched;
 # the watcher and host cases run the real scripts against a private home.
-# shellcheck disable=SC2016 # single quotes are deliberate: $FM_HOME and $PPID expand inside the fake codex's driver
+# shellcheck disable=SC2016 # single quotes are deliberate: $FM_HOME and $CODEX_THREAD_ID expand inside the fake codex's driver
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -151,8 +151,9 @@ under_codex() {  # <home> <driver> [VAR=VAL ...]
 }
 
 # The driver line that registers SESSION_ID the way a native SessionStart
-# does, bound to the lock-holding codex.
-REGISTER='printf "%s\n%s\n" "$SESSION_ID" "$PPID" > "$FM_HOME/state/.codex-park-session"
+# does, bound to the lock's session generation. For a Codex owner record that
+# generation is the documented codex:<thread> token, never the anchor PID.
+REGISTER='printf "%s\n%s\n" "$SESSION_ID" "codex:$CODEX_THREAD_ID" > "$FM_HOME/state/.codex-park-session"
 '
 
 arm_count() {  # <home>
@@ -290,6 +291,50 @@ test_single_flight_claim_admits_one_park() {
   assert_absent "$home/state/.codex-park-fallback" "a delivered wake must not latch fallback"
   assert_absent "$home/state/.codex-park.lock" "the park must release its claim on exit"
   pass "the single-flight claim admits one park, which delivers its wake through the native queue"
+}
+
+# A restricted Codex call from the same thread rewrites the lock anchor to PID
+# 1 with a transient owner record, while the codex:<thread> generation stays
+# the same. A session registered under the host anchor must still arm, answer
+# its guard, and deliver after that change. The change lands before the park
+# arms, because the lock library reads .lock and .lock-session separately.
+test_park_survives_an_anchor_change_within_one_generation() {
+  local home out
+  home=$(make_home anchor-change opted-in)
+  printf 'park\n' > "$home/arm-mode"
+  : > "$home/arm-hold"
+  out=$(under_codex "$home" "$REGISTER"'
+    echo "anchor-before=$(cat "$FM_HOME/state/.lock")"
+    awk "NR == 2 { \$2 = 1; \$5 = \"transient\" } { print }" "$FM_HOME/state/.lock-session" \
+      > "$FM_HOME/state/.lock-session.new" && mv -f "$FM_HOME/state/.lock-session.new" "$FM_HOME/state/.lock-session"
+    printf "1\n" > "$FM_HOME/state/.lock"
+    "$PARK" --capable; echo "capable=$?"
+    printf "%s" "$PAYLOAD" | "$PARK" &
+    park=$!
+    i=0
+    until [ "$(jq -r ".outcome // empty" "$FM_HOME/state/.codex-park.json" 2>/dev/null)" = waiting ] \
+      && [ -s "$FM_HOME/arm-ran" ]; do
+      i=$((i + 1)); [ "$i" -lt 200 ] || { echo "park never armed"; break; }
+      sleep 0.05
+    done
+    printf "%s" "$PAYLOAD" | "$PARK" --guard; echo "guard=$?"
+    rm -f "$FM_HOME/arm-hold"
+    i=0
+    while kill -0 "$park" 2>/dev/null && [ "$i" -lt 200 ]; do sleep 0.05; i=$((i + 1)); done
+    kill -0 "$park" 2>/dev/null && { echo "park still running"; kill "$park"; }
+    wait "$park"; echo "stop=$?"
+  ' 2>&1)
+  assert_not_contains "$out" "anchor-before=1" "fixture: the host lock must start on the codex pid: $out"
+  assert_contains "$out" "capable=0" "an anchor change within one generation must keep the park capable: $out"
+  assert_not_contains "$out" "park never armed" "a registered park must arm after the anchor change: $out"
+  assert_contains "$out" "guard=0" "the guard must find the live park after the anchor change: $out"
+  assert_absent "$home/turnend-guard-ran" "a live park answers the guard without the turn-end guard"
+  assert_absent "$home/state/.codex-park-fallback" "an anchor change within one generation must not latch fallback"
+  assert_not_contains "$out" "park still running" "fixture: $out"
+  assert_contains "$out" "stop=0" "the park must deliver its wake after the anchor change: $out"
+  assert_equals delivered "$(outcome "$home")" "the park must record the delivered wake"
+  assert_equals 1 "$(queue_count "$home")" "exactly one native queue delivery must be made"
+  pass "a park registered under the host anchor arms, stays alive, and delivers after the anchor changes within one generation"
 }
 
 # A park that has delivered a wake still holds the claim until its EXIT
@@ -554,6 +599,7 @@ test_host_quiet_boundary_retains_the_watcher() {
 test_unconfigured_home_keeps_the_foreground_checkpoint
 test_version_gate_selects_supported_numeric_releases
 test_single_flight_claim_admits_one_park
+test_park_survives_an_anchor_change_within_one_generation
 test_stop_rearms_after_a_delivering_park_releases_its_claim delivered 1
 test_stop_rearms_after_a_delivering_park_releases_its_claim delivering 4
 test_failed_queue_delivery_latches_fallback

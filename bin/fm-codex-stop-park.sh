@@ -16,9 +16,13 @@
 # Homes without the opt-in, unsupported versions, manual session starts,
 # workers, and foreign session owners retain the existing foreground
 # checkpoint and turn-end guard.
+# In this fork the park cannot register on Linux: the Codex SessionStart hook
+# has no trusted Codex tool-session identity, so its digest stays read-only
+# and Stop takes the foreground checkpoint.
 #
-# state/.codex-park-session binds selection to the native session and fleet
-# lock PID. state/.codex-park.lock is the shared lock library's single-flight
+# state/.codex-park-session binds selection to the native session and the
+# fleet lock's fm_session_lock_generation token, which stays the same when a
+# Codex lock anchor changes between restricted and host calls. state/.codex-park.lock is the shared lock library's single-flight
 # claim. state/.codex-park.json records the claim's PID identity, session,
 # outcome and timestamp; it never acknowledges or alters the wake queue.
 # The arm remains the owner of watcher identity, recovery generations and
@@ -107,11 +111,13 @@ verified_cli() {
 }
 
 registered() {
-  local registered_session registered_pid
+  local registered_session registered_generation generation
   [ -f "$SESSION_FILE" ] && [ ! -L "$SESSION_FILE" ] || return 1
   registered_session=$(sed -n '1p' "$SESSION_FILE")
-  registered_pid=$(sed -n '2p' "$SESSION_FILE")
-  [ -n "$registered_session" ] && [ "$registered_pid" = "$(cat "$STATE/.lock" 2>/dev/null)" ] || return 1
+  registered_generation=$(sed -n '2p' "$SESSION_FILE")
+  generation=$(fm_session_lock_generation "$STATE" 2>/dev/null) || return 1
+  [ -n "$registered_session" ] && [ -n "$generation" ] \
+    && [ "$registered_generation" = "$generation" ] || return 1
   [ -z "$SESSION" ] || [ "$SESSION" = "$registered_session" ] || return 1
   [ "$(cat "$FALLBACK" 2>/dev/null)" != "$registered_session" ]
 }
@@ -131,7 +137,7 @@ park_alive() {
   [ "$pid" = "$(cat "$CLAIM/pid" 2>/dev/null)" ] || return 1
   fm_pid_alive "$pid" || return 1
   identity=$(fm_pid_identity "$pid") || return 1
-  anchor=$(cat "$STATE/.lock" 2>/dev/null) || return 1
+  anchor=$(fm_session_lock_generation "$STATE" 2>/dev/null) && [ -n "$anchor" ] || return 1
   jq -e --arg session "$SESSION" --arg identity "$identity" --arg anchor "$anchor" \
     '.session == $session and .identity == $identity and .anchor == $anchor' "$RECORD" >/dev/null 2>&1
 }
@@ -204,8 +210,9 @@ if [ "$MODE" = --session-start ]; then
   fi
   printf '%s' "$PAYLOAD" | "$SCRIPT_DIR/fm-sessionstart-run.sh"
   rc=$?
-  if [ -n "${FM_CODEX_PARK_SESSION:-}" ] && fm_session_lock_owned_by_self "$STATE"; then
-    printf '%s\n%s\n' "$SESSION" "$(cat "$STATE/.lock")" > "$SESSION_FILE.tmp.$$" \
+  if [ -n "${FM_CODEX_PARK_SESSION:-}" ] && fm_session_lock_owned_by_self "$STATE" \
+    && generation=$(fm_session_lock_generation "$STATE" 2>/dev/null) && [ -n "$generation" ]; then
+    printf '%s\n%s\n' "$SESSION" "$generation" > "$SESSION_FILE.tmp.$$" \
       && mv -f "$SESSION_FILE.tmp.$$" "$SESSION_FILE"
   fi
   exit "$rc"
@@ -258,7 +265,7 @@ fi
 OWNED=1
 trap cleanup EXIT
 trap 'record interrupted; exit 0' HUP INT TERM
-ANCHOR=$(cat "$STATE/.lock")
+ANCHOR=$(fm_session_lock_generation "$STATE" 2>/dev/null) && [ -n "$ANCHOR" ] || exit 1
 IDENTITY=$(fm_pid_identity "$$") || exit 1
 previous=$(jq -r '.outcome // empty' "$RECORD" 2>/dev/null || true)
 previous_session=$(jq -r '.session // empty' "$RECORD" 2>/dev/null || true)
