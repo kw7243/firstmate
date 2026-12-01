@@ -10,11 +10,12 @@
 # at its native tool boundary, with namespace-qualified process metadata.
 # Numeric PID equality alone never owns a Codex record. Record publication is
 # owned by bin/fm-lock.sh; this library owns validation and conservative reads.
-# A second decision is owned here too: fm_session_lock_pid_blocks_reclaim
-# answers whether a recorded owner may be reclaimed, and
-# fm_session_lock_owner_blocks_reclaim composes it with namespace-qualified
-# inspection, so recovery callers delegate that question instead of
-# re-deriving liveness from the fields.
+# A second decision is owned here too: fm_session_lock_inspect decides whether
+# a recorded owner may be reclaimed. Only an owner it proves stale is
+# reclaimable, and an unknown owner is refused. Recovery callers delegate that
+# question, through fm_session_lock_owner_blocks_reclaim, instead of
+# re-deriving liveness from the fields. fm_session_lock_pid_blocks_reclaim is
+# the upstream pid-only rule; it is kept but no recovery caller applies it.
 # This file is sourced by scripts and has no side effects on source.
 
 # Cursor process identity is NOT expressible as a command-name pattern and is
@@ -367,7 +368,8 @@ fm_linux_stat_triple() {  # <stat-line> <cmdline-args>
   # Only C0 controls and DEL become '?': procps preserves valid UTF-8,
   # and a live owner installed under a non-ASCII path (for example
   # /home/José/.local/bin/agent) must keep the bytes ps reports, or its
-  # identity stops matching and the lock becomes reclaimable.
+  # identity stops matching and fm_session_lock_inspect stops reading
+  # the lock as held.
   comm=${line#*(}
   comm=${comm%*) *}
   comm=$(printf '%s' "$comm" | LC_ALL=C tr '\012' ' ' | LC_ALL=C tr -c '\040-\176\200-\377' '?')
@@ -737,8 +739,8 @@ fm_session_lock_pid_verdict() {
   elif fm_proc_info "$pid"; then
     # The process exists - this session simply may not signal it - so
     # it is not a dead owner, but it is not a harness this session can
-    # prove either. The base contract treats that as "no live harness
-    # owner", and the lock stays reclaimable.
+    # prove either. fm_session_lock_inspect leaves that owner unknown,
+    # and recovery callers refuse to reclaim it.
     FM_SESSION_LOCK_PID_VERDICT=unknown
   else
     # Nothing can see the pid: it is gone.
