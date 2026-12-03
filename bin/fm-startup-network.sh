@@ -447,18 +447,12 @@ EOF
 # the command which launched it.
 #
 # The stable generation names the session that requested the sweep, even
-# when a Codex call refreshes its ephemeral anchor. The question is "does the
-# lock still name the session that asked for this work?", not "is that session
-# still alive": the hazard being closed is a SECOND session sweeping
-# concurrently. bin/fm-lock.sh replaces that value whenever another session
-# reclaims the lock, or when the same session re-anchors a live recorded pid
-# outside its ancestry; a re-anchor also fails closed, which only defers
-# idempotent work. The shared claim lock excludes takeover throughout
-# mutation; a different generation downgrades the worker to detection only.
-# Liveness uncertainty never grants takeover.
+# when a Codex call refreshes its ephemeral anchor. The shared claim lock
+# excludes takeover throughout mutation; a different generation downgrades
+# the worker to detection only. Liveness uncertainty never grants takeover.
 lock_unchanged() {  # <expected-session-generation>
   local expected=$1 current
-  fm_session_lock_generation_valid "$expected" || return 1
+  case "$expected" in ''|*[!A-Za-z0-9:._-]*) return 1 ;; esac
   [ -f "$STATE/.lock" ] && [ ! -L "$STATE/.lock" ] || return 1
   current=$(fm_session_lock_generation "$STATE" 2>/dev/null) || return 1
   [ "$current" = "$expected" ]
@@ -716,7 +710,7 @@ EOF
   fm_timing_record stage network-checks "$stage_started" "$phases"
 
   if [ "$downgraded" -eq 1 ]; then
-    printf 'NETWORK_CHECKS: the recorded fleet lock holder changed after these were requested, so dead-secondmate relaunch, secondmate convergence, pending handoff delivery, and project clone refresh were skipped; they belong to whichever session holds the lock now\n' >> "$out"
+    printf 'NETWORK_CHECKS: the fleet lock was no longer held by the session that requested these, so dead-secondmate relaunch, secondmate convergence, pending handoff delivery, and project clone refresh were skipped; they belong to whichever session holds the lock now\n' >> "$out"
   fi
   case "$rc" in
     0) publish "$generation" 'done' "$phases" "$sweep_locked" "$started" "$rc" "$out" "$timings" ;;

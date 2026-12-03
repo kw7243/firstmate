@@ -63,11 +63,6 @@ case "$SECONDS_ARG" in
   0) echo "error: --seconds must be greater than zero" >&2; exit 2 ;;
 esac
 
-# A checkpoint is neither an ordinary watcher start nor an Option B handling
-# successor. It keeps an announced recovery episode stable while preserving the
-# watcher's ordinary recovery of a generation that becomes pending.
-export FM_WATCH_FOREGROUND_CHECKPOINT=1
-
 OUT=$(mktemp "${TMPDIR:-/tmp}/fm-watch-checkpoint.out.XXXXXX") || exit 1
 ERR=$(mktemp "${TMPDIR:-/tmp}/fm-watch-checkpoint.err.XXXXXX") || {
   rm -f "$OUT"
@@ -75,12 +70,9 @@ ERR=$(mktemp "${TMPDIR:-/tmp}/fm-watch-checkpoint.err.XXXXXX") || {
 }
 trap 'rm -f "$OUT" "$ERR"' EXIT
 
-run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <command...>
+run_with_perl_timeout() {  # <seconds> <command...>
   perl -e '
-    use POSIX qw(:sys_wait_h);
     my $seconds = shift;
-    my $signal = shift;
-    my $kill_after = shift;
     my $pid = fork;
     die "fork failed\n" unless defined $pid;
     if (!$pid) {
@@ -88,65 +80,32 @@ run_with_perl_timeout() {  # <seconds> <signal> <kill-after-seconds> <command...
       exec @ARGV;
       die "exec failed: $!\n";
     }
-    my $timed_out = 0;
     local $SIG{ALRM} = sub {
-      if ($timed_out) {
+      kill "TERM", -$pid;
+      my $grace = $ENV{FM_SIGNAL_GRACE} || 5;
+      local $SIG{ALRM} = sub {
         kill "KILL", -$pid;
         waitpid $pid, 0;
         exit 124;
-      }
-      $timed_out = 1;
-      kill $signal, -$pid;
-      alarm($kill_after) if $kill_after;
+      };
+      alarm $grace;
+      waitpid $pid, 0;
+      exit 124;
     };
     alarm $seconds;
-    while (1) {
-      my $waited = waitpid $pid, WNOHANG;
-      if ($waited == $pid) {
-        alarm 0;
-        exit($timed_out ? 124 : ($? >> 8));
-      }
-      select undef, undef, undef, 0.05;
-    }
+    waitpid $pid, 0;
+    alarm 0;
+    exit($? >> 8);
   ' "$@"
 }
 
-TIMEOUT_COMMAND=''
-
-# Only GNU coreutils timeout is trusted with --signal/--kill-after; another
-# implementation named timeout (for example uutils) falls through to perl.
-find_gnu_timeout() {
-  local candidate
-  for candidate in timeout gtimeout; do
-    if command -v "$candidate" >/dev/null 2>&1 \
-      && "$candidate" --version 2>/dev/null | grep -q 'GNU coreutils'; then
-      TIMEOUT_COMMAND=$candidate
-      return
-    fi
-  done
-  TIMEOUT_COMMAND=perl
-}
-
-run_bounded() {  # <seconds> <signal> <kill-after-seconds> <command...>
-  local seconds=$1 signal=$2 kill_after=$3 cleanup_lock_bound
-  shift 3
-  if [ "$kill_after" -gt 0 ]; then
-    cleanup_lock_bound=${FM_WATCHER_CLEANUP_LOCK_BOUND:-2}
-    case "$cleanup_lock_bound" in
-      ''|*[!0-9]*) cleanup_lock_bound=2 ;;
-      *) cleanup_lock_bound=$((10#$cleanup_lock_bound)) ;;
-    esac
-    [ "$cleanup_lock_bound" -gt 0 ] || cleanup_lock_bound=2
-    [ "$cleanup_lock_bound" -gt "$kill_after" ] || cleanup_lock_bound=$kill_after
-    kill_after=$cleanup_lock_bound
-  fi
-  [ -n "$TIMEOUT_COMMAND" ] || find_gnu_timeout
-  if [ "$TIMEOUT_COMMAND" = perl ]; then
-    run_with_perl_timeout "$seconds" "$signal" "$kill_after" "$@"
-  elif [ "$kill_after" -gt 0 ]; then
-    "$TIMEOUT_COMMAND" --signal="$signal" --kill-after="${kill_after}s" "$seconds" "$@"
+run_bounded() {  # <seconds> <command...>
+  if command -v timeout >/dev/null 2>&1; then
+    timeout "$@"
+  elif command -v gtimeout >/dev/null 2>&1; then
+    gtimeout "$@"
   else
-    "$TIMEOUT_COMMAND" --signal="$signal" "$seconds" "$@"
+    run_with_perl_timeout "$@"
   fi
 }
 
@@ -170,7 +129,7 @@ if fm_supervision_host_enabled "$CONFIG" codex; then
   # The host ends its own park; the outer bound only catches a host that
   # outlived every one of its own bounds.
   FM_SUPERVISION_HOST_PRIMARY=codex FM_SUPERVISION_HOST_PARK_SECONDS=$BOUND FM_SUPERVISION_HOST_PARK_LIMIT=$LIMIT \
-    run_bounded $((LIMIT + 120)) TERM 0 "$SCRIPT_DIR/fm-supervision-host.sh" park >"$OUT" 2>"$ERR"
+    run_bounded $((LIMIT + 120)) "$SCRIPT_DIR/fm-supervision-host.sh" park >"$OUT" 2>"$ERR"
   RC=$?
   set -e
   if grep -E '^(signal:|stale:|check:|heartbeat($|:)|supervision-host:)' "$OUT" 2>/dev/null \
@@ -194,8 +153,7 @@ if fm_supervision_host_enabled "$CONFIG" codex; then
 fi
 
 set +e
-# Interrupt the checkpoint's active check group so the watcher's native EXIT cleanup can release its lock; ordinary watcher shutdown still uses TERM.
-run_bounded "$SECONDS_ARG" INT 5 "$SCRIPT_DIR/fm-watch.sh" >"$OUT" 2>"$ERR"
+run_bounded "$SECONDS_ARG" "$SCRIPT_DIR/fm-watch.sh" >"$OUT" 2>"$ERR"
 RC=$?
 set -e
 

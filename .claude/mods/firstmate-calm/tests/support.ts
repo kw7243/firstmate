@@ -105,7 +105,7 @@ export function world(on: On, options: WorldOptions = {}): World {
     let mtimeMs = 0;
     for (const char of text) mtimeMs = (mtimeMs * 31 + char.codePointAt(0)!) % 2147483647;
     mtimeMs = mtimes.get(e.path) ?? mtimeMs;
-    return { value: { kind: "file" as const, size: text.length, mtimeMs, isLink: false } };
+    return { value: { kind: "file" as const, size: text.length, mtimeMs } };
   });
   on("ui.log", async (_$, e) => {
     journal.logs.push(e.text);
@@ -129,7 +129,7 @@ export function world(on: On, options: WorldOptions = {}): World {
     return { value: undefined };
   });
   on("ui.blit", async (_$, e) => {
-    journal.blits.push({ requestId: e.requestId, key: e.key, columns: e.columns, rows: e.rows, cells: "cells" in e ? e.cells : "" });
+    journal.blits.push({ requestId: e.requestId, key: e.key, columns: e.columns, rows: e.rows, cells: e.cells });
     return { value: blitDenial === undefined ? {} : { deny: blitDenial } };
   });
   on("session.messages", async () => {
@@ -189,7 +189,7 @@ export function spinner(requestId = "agent-main", viewport: { columns: number; r
     component: "Spinner" as const,
     requestId,
     viewport,
-    props: { word: "Sauteing", message: null, suffix: "", mode: "requesting" as const },
+    props: { word: "Sauteing", message: null, mode: "requesting" as const },
   };
 }
 
@@ -199,7 +199,7 @@ export function unmeasuredSpinner(requestId = "agent-main") {
     surface: "terminal" as const,
     component: "Spinner" as const,
     requestId,
-    props: { word: "Sauteing", message: null, suffix: "", mode: "requesting" as const },
+    props: { word: "Sauteing", message: null, mode: "requesting" as const },
   };
 }
 
@@ -239,7 +239,7 @@ export function userMessage(text: string, requestId = "user-1") {
     component: "UserMessage" as const,
     requestId,
     viewport: VIEWPORT,
-    props: { text, origin: { kind: "composer" as const }, isExpanded: false },
+    props: { text, origin: { kind: "composer" as const } },
   };
 }
 
@@ -272,39 +272,19 @@ export function isStock(tree: unknown): boolean {
   return JSON.stringify(tree).includes(STOCK_TEXT);
 }
 
-function drawingNodes(tree: unknown): unknown[] {
+/** The Raster element inside a Spinner drawing, or undefined when the drawing has none. */
+export function rasterOf(tree: unknown): { columns: number; rows: number; cells: string; key: string } | undefined {
   const seen: unknown[] = [tree];
-  const nodes: unknown[] = [];
   while (seen.length > 0) {
     const node = seen.pop();
     if (node === null || typeof node !== "object") continue;
-    nodes.push(node);
-    const element = node as { props?: Record<string, unknown>; children?: unknown };
-    if (Array.isArray(element.children)) seen.push(...element.children);
-    else if (element.children !== undefined) seen.push(element.children);
-    if (element.props !== undefined && "children" in element.props) seen.push(element.props.children);
-  }
-  return nodes;
-}
-
-/** The Box wrapping a Spinner Raster, or undefined when the drawing has none. */
-export function boxOf(tree: unknown): { props?: Record<string, unknown> } | undefined {
-  for (const node of drawingNodes(tree)) {
-    const element = node as { type?: unknown; props?: Record<string, unknown> };
-    if (element.type === "Box" && element.props !== undefined && rasterOf(element) !== undefined) {
-      return element;
-    }
-  }
-  return undefined;
-}
-
-/** The Raster element inside a Spinner drawing, or undefined when the drawing has none. */
-export function rasterOf(tree: unknown): { columns: number; rows: number; cells: string; key: string } | undefined {
-  for (const node of drawingNodes(tree)) {
-    const element = node as { type?: unknown; props?: Record<string, unknown> };
+    const element = node as { type?: unknown; props?: Record<string, unknown>; children?: unknown };
     if (element.type === "Raster" && element.props !== undefined) {
       return element.props as { columns: number; rows: number; cells: string; key: string };
     }
+    if (Array.isArray(element.children)) seen.push(...element.children);
+    else if (element.children !== undefined) seen.push(element.children);
+    if (element.props !== undefined && "children" in element.props) seen.push(element.props.children);
   }
   return undefined;
 }

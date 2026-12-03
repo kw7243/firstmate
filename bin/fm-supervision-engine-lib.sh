@@ -55,7 +55,7 @@ FM_SUPERVISION_ENGINES_VERIFIED='claude'
 fm_supervision_host_primary() {
   if [ "${FM_TEST_SEAM:-}" = 1 ]; then
     case "${FM_TEST_HARNESS:-}" in
-      claude | codex | opencode | pi | pi-signed | grok | kimi | cursor | gemini | muse | rovo | omp | agy | devin | commandcode | polytoken | cortex | hermes | unknown)
+      claude | codex | opencode | pi | pi-signed | grok | kimi | cursor | gemini | muse | rovo | omp | agy | devin | unknown)
         printf '%s\n' "$FM_TEST_HARNESS"
         return
         ;;
@@ -181,27 +181,28 @@ fm_supervision_host_outcomes_drained() {
 }
 
 # fm_supervision_host_main_key <state-dir>: print the key of the current main
-# session, which changes at every main session start. A Codex record uses
-# fm_session_lock_generation so repeated tool calls retain the key when their
-# process coordinates change. Other records combine the session-lock holder, a
-# checksum of its process identity (fm_session_pid_identity in
-# bin/fm-session-lock-lib.sh, which reads a tagged Windows pid too), and
-# a checksum of its session sidecar, so a later session given a recycled lock
-# pid never shares it. The host keys its engine conversation and broken-session
-# latch to it; the dialog mirror (bin/fm-host-mirror.sh) keys each entry and
-# feed to it. When the required identity cannot be read, it prints nothing and
+# session. A Codex record uses fm_session_lock_generation so repeated tool
+# calls retain the key when their process coordinates change. Other records
+# combine the session-lock holder with checksums of its process identity
+# (bin/fm-wake-lib.sh fm_pid_identity) and session sidecar, so a later session
+# given a recycled lock pid never shares it. The host keys its engine
+# conversation and broken-session latch to it; the dialog mirror
+# (bin/fm-host-mirror.sh) keys each entry and feed to it. When the required
+# identity cannot be read, it prints nothing and
 # fails, so an attended wake reaches main, a mirror writer records nothing,
 # and no conversation, latch, or dialog kept under an earlier key is reused.
 # Needs bin/fm-wake-lib.sh sourced first.
 fm_supervision_host_main_key() {
-  local pid identity
-  _fm_wake_require_session_lock
+  local pid identity lib_dir
+  lib_dir=${BASH_SOURCE[0]%/*}
+  # shellcheck source=bin/fm-session-lock-lib.sh
+  . "$lib_dir/fm-session-lock-lib.sh"
   if fm_session_lock_codex_record_present "$1"; then
     fm_session_lock_generation "$1"
     return
   fi
   pid=$(sed -n '1p' "$1/.lock" 2>/dev/null)
-  identity=$(fm_session_pid_identity "$pid" 2>/dev/null) && [ -n "$identity" ] || return 1
+  identity=$(fm_pid_identity "$pid" 2>/dev/null) && [ -n "$identity" ] || return 1
   printf '%s:%s:%s\n' "$pid" "$(printf '%s\n' "$identity" | cksum | awk '{ print $1 }')" \
     "$(sed -n '1p' "$1/.lock-session" 2>/dev/null | cksum | awk '{ print $1 }')"
 }
