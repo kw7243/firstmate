@@ -7,6 +7,9 @@
 # Split-file weights for fm-watch-triage-busy, fm-captain-hold-teardown, and the
 # reduced watch-triage/captain-hold parents are proportional splits of those
 # parent measurements, pending a refresh from green CI.
+# Fork-only fm-codex-session-identity-live-e2e and fm-codex-session-lock weights
+# come from the successful Ubuntu samples in fork PR run 47159945339, pending a
+# refresh from green CI.
 path	duration_ms
 tests/fm-afk-contract.test.sh	13161
 tests/fm-afk-inject-e2e.test.sh	41468
@@ -91,6 +94,8 @@ tests/fm-claude-trust.test.sh	14646
 tests/fm-cmux-claude-composer-live-e2e.test.sh	219
 tests/fm-codex-continuity-live-e2e.test.sh	188
 tests/fm-codex-hook-layer-live-e2e.test.sh	218
+tests/fm-codex-session-identity-live-e2e.test.sh	193
+tests/fm-codex-session-lock.test.sh	21390
 tests/fm-codex-stop-park.test.sh	32735
 tests/fm-commandcode-harness.test.sh	13112
 tests/fm-commandcode-signals-live-e2e.test.sh	181

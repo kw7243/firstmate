@@ -2489,8 +2489,13 @@ EOF
     FM_TEST_HOOK="$hook" "$codex" -c \
     'printf "%s" "{\"hook_event_name\":\"SessionStart\",\"source\":\"startup\"}" | bash -c "$FM_TEST_HOOK"')
 
-  assert_contains "$out" "lock acquired: harness pid" \
-    "the Codex hook chain did not take the session lock, so the case never reached the digest"
+  # A Codex SessionStart hook carries no trusted Codex tool-session identity
+  # (CODEX_THREAD_ID), so this fork's lock rule keeps the session read-only.
+  # That LOCK outcome still proves the case reached the digest.
+  assert_contains "$out" "cannot verify the Codex tool session identity" \
+    "the Codex hook chain never reached the digest's lock step"
+  assert_contains "$out" "READ-ONLY SESSION" \
+    "the unverified Codex session was not marked read-only"
   assert_contains "$out" "primary harness: codex" \
     "the digest under the real Codex SessionStart hook chain did not detect the Codex primary"
   assert_contains "$out" "Mode: Codex foreground checkpoint." \
